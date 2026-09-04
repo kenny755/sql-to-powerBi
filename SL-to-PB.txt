@@ -1,0 +1,349 @@
+
+/*Step 1: 0-1 Rolls*/
+/*Step 1.1: Up to date accounts 2 months ago*/
+SELECT	dm.CalendarMonthYear AS 'Period'
+		, da.AccountNumber
+		, CASE	WHEN da.CurrentAccountClassification='Residential' AND dsp.SubPopulationCode='BTL' THEN 'BTL' WHEN da.CurrentAccountClassification='Pure Commercial' THEN 'PCOM' WHEN da.CurrentAccountClassification='BTL Commercial' THEN 'BTLC' 
+				ELSE 'Resi' END AS 'AccClass'
+		, CASE WHEN fma.ContractualArrearsInMonths<=0 THEN 0 ELSE fma.ContractualArrearsInMonths END AS 'MIA_2MA' 
+		, darr.ArrangementDescription AS 'Arrang_2MA'
+		, dp.ProductCode AS 'ProdCode_2MA'
+		, dp.ProductDescription AS 'ProdDesc_2MA'
+		, fma.InterestRate AS 'IntRate_2MA'
+		, fma.ContractualMortgagePayment AS 'CMS_2MA'
+
+INTO	#s11
+FROM	P_DW.dbo.factMortgageAccountMonthSS fma
+
+INNER JOIN	P_DW.dbo.dimAccount da
+ON	fma.FK_Account = da.PK_Account
+INNER JOIN	P_DW.dbo.dimMonth dm
+ON	fma.FK_SnapshotDate = dm.PK_Month
+INNER JOIN	P_DW.dbo.dimAccountStates das
+ON	fma.FK_AccountStates = das.PK_AccountStates
+INNER JOIN	P_DW.dbo.dimSubPopulation dsp
+ON	fma.FK_SubPopulation = dsp.PK_SubPopulation
+INNER JOIN	P_DW.dbo.dimProduct dp
+ON	fma.FK_CurrentMortgageProduct = dp.PK_Product
+INNER JOIN	P_DW.dbo.dimArrangement darr
+ON	fma.FK_ArrangementType = darr.PK_ArrangementType
+
+WHERE	dm.CalendarMonthYear=CONVERT(VARCHAR(6),DATEADD(MONTH,DATEDIFF(MONTH,0,GETDATE())-2,0),112)
+AND		da.AccountPool='SBS00001'
+AND		da.AccountSubType='Primary'
+AND		das.AccountStatus IN ('Live')
+AND		da.CurrentAccountClassification NOT IN ('Pure Commercial')
+--AND		fma.ContractualArrearsInMonths<1
+AND		dp.ProductCode NOT IN ('MIN01','HOM10','HM120','HM121','HM122','HM123','HM124','HM125') /*SBS deed accounts + Holmesdale deed and fair value accounts*/
+
+ORDER BY da.AccountNumber
+
+/*Step 1.2: Accounts 1<=MIA<2 one month ago*/
+SELECT	dm.CalendarMonthYear AS 'Period'
+		, da.AccountNumber
+		, CASE	WHEN da.CurrentAccountClassification='Residential' AND dsp.SubPopulationCode='BTL' THEN 'BTL' WHEN da.CurrentAccountClassification='Pure Commercial' THEN 'PCOM' WHEN da.CurrentAccountClassification='BTL Commercial' THEN 'BTLC' 
+				ELSE 'Resi' END AS 'AccClass'
+		, CASE WHEN fma.ContractualArrearsInMonths<=0 THEN 0 ELSE fma.ContractualArrearsInMonths END AS 'MIA_1MA' 
+		, dar.ArrearsReasonDescription AS 'ArrReason_1MA'
+		, darr.ArrangementDescription AS 'Arrang_1MA'
+		, dp.ProductCode AS 'ProdCode_1MA'
+		, dp.ProductDescription AS 'ProdDesc_1MA'
+		, fma.InterestRate AS 'IntRate_1MA'
+		, fma.ContractualMortgagePayment AS 'CMS_1MA'
+
+INTO	#s12
+FROM	P_DW.dbo.factMortgageAccountMonthSS fma
+
+INNER JOIN	P_DW.dbo.dimAccount da
+ON	fma.FK_Account = da.PK_Account
+INNER JOIN	P_DW.dbo.dimMonth dm
+ON	fma.FK_SnapshotDate = dm.PK_Month
+INNER JOIN	P_DW.dbo.dimAccountStates das
+ON	fma.FK_AccountStates = das.PK_AccountStates
+INNER JOIN	P_DW.dbo.dimSubPopulation dsp
+ON	fma.FK_SubPopulation = dsp.PK_SubPopulation
+INNER JOIN	P_DW.dbo.dimProduct dp
+ON	fma.FK_CurrentMortgageProduct = dp.PK_Product
+INNER JOIN	P_DW.dbo.dimArrearsReason dar
+ON	fma.FK_ArrearsReason = dar.PK_ArrearsReason
+INNER JOIN	P_DW.dbo.dimArrangement darr
+ON	fma.FK_ArrangementType = darr.PK_ArrangementType
+
+WHERE	dm.CalendarMonthYear=CONVERT(VARCHAR(6),DATEADD(MONTH,DATEDIFF(MONTH,0,GETDATE())-1,0),112)
+AND		da.AccountPool='SBS00001'
+AND		da.AccountSubType='Primary'
+AND		das.AccountStatus IN ('Live')
+AND		da.CurrentAccountClassification NOT IN ('Pure Commercial')
+AND		fma.ContractualArrearsInMonths>=1 AND fma.ContractualArrearsInMonths<2 
+AND		dp.ProductCode NOT IN ('MIN01','HOM10','HM120','HM121','HM122','HM123','HM124','HM125') /*SBS deed accounts + Holmesdale deed and fair value accounts*/
+
+ORDER BY da.AccountNumber
+
+/*Step 1.3: 0 to 1 Rolls*/
+SELECT	a.*
+INTO	#s13
+FROM	(
+		SELECT	s12.Period
+				, s12.AccountNumber
+				, s12.AccClass
+				, ISNULL(s11.MIA_2MA,0) AS 'MIA_2MA'
+				, s12.MIA_1MA
+				, CASE	WHEN ISNULL(s11.MIA_2MA,0)=0 AND s12.MIA_1MA=1 THEN 1 ELSE 0 END AS 'Roll0_1Ex'  
+				, s11.CMS_2MA
+				, s12.CMS_1MA
+				, s11.Arrang_2MA
+				, s12.Arrang_1MA
+				, s12.ArrReason_1MA
+				, s11.ProdCode_2MA
+				, s12.ProdCode_1MA
+				, s11.ProdDesc_2MA
+				, s12.ProdDesc_1MA
+				, s11.IntRate_2MA
+				, s12.IntRate_1MA
+
+		FROM	#s12 s12
+		LEFT JOIN	#s11 s11
+		ON	s12.AccountNumber = s11.AccountNumber
+		)a
+WHERE	a.MIA_2MA<1
+
+ORDER BY a.AccountNumber
+
+/*Step 2: Current Data*/
+SELECT	da.AccountNumber
+		, da.CurrentAccountStatus
+		, CASE WHEN da.AccountEndDate IS NULL THEN 0 ELSE 1 END AS 'RedFlag'
+		, CASE WHEN fma.ContractualArrearsInMonths<=0 THEN 0 ELSE fma.ContractualArrearsInMonths END AS 'MIA_Current' 
+		, dp.ProductCode AS 'ProdCode_Current'
+		, dp.ProductDescription AS 'ProdDesc_Current'
+		, fma.ContractualMortgagePayment AS 'CMS_Current'
+		, dar.ArrangementDescription AS 'Arrang_Current'
+		, darr.ArrearsReasonDescription AS 'ArrReason_Current'
+		, m99.pay_due_o AS 'PmtDueDay'
+		, CASE	WHEN m98.pay_mthd_o=1 THEN 'Direct Debit' 
+				WHEN m98.pay_mthd_o=2 THEN 'Repayment Card' 
+				WHEN m98.pay_mthd_o=3 THEN 'Standing Order'
+				WHEN m98.pay_mthd_o=4 THEN 'Internal Mandate'
+				WHEN m98.pay_mthd_o=5 THEN 'Cheque'
+				WHEN m98.pay_mthd_o=6 THEN 'IVA'
+				WHEN m98.pay_mthd_o=7 THEN 'No Payment or DSS'
+				ELSE 'Other' END AS 'PmtMethod'	
+		, pmt.PmtThisMonth
+		, YEAR(da.AccountStartDate) AS 'CompYear'
+		, CASE	WHEN YEAR(da.AccountStartDate)<2009 THEN 'Pre2009'
+				WHEN YEAR(da.AccountStartDate)<2013 THEN '2009-2012'
+				WHEN YEAR(da.AccountStartDate)<2017 THEN '2013-2016'
+				WHEN YEAR(da.AccountStartDate)<2021 THEN '2017-2020'
+				ELSE '2021+' END AS 'CompYearBand'
+		, dms.ONSRegionDescription AS 'ONSRegion'
+		, fma.CapitalBalanceLive AS 'Bal'
+		, CASE	WHEN fma.CapitalBalanceLive<=50000 THEN '<=50k' WHEN fma.CapitalBalanceLive<=100000 THEN '50k-100k' WHEN fma.CapitalBalanceLive<=200000 THEN '100k-200k' WHEN fma.CapitalBalanceLive<=300000 THEN '200k-300k' ELSE '>300k' END AS 'Bal_Band'
+		, fma.[HPI LTV]/100 AS 'LTV'
+		, CASE	WHEN fma.[HPI LTV]<=30 THEN '<=30%' WHEN fma.[HPI LTV]<=50 THEN '30-50%' WHEN fma.[HPI LTV]<=70 THEN '50-70%' WHEN fma.[HPI LTV]<=80 THEN '70-80%' WHEN fma.[HPI LTV]<=90 THEN '80-90%' WHEN fma.[HPI LTV]<=100 THEN '90-100%' 
+				ELSE '>100%' END AS 'LTV_Band'
+		, CASE	WHEN dpt.isRightToBuy='Y' THEN 1 ELSE 0 END AS 'RTB'
+		, CASE	WHEN dms.isHelpToBuy='Y' THEN 1 ELSE 0 END AS  'HTB' 
+		, CASE	WHEN dms.MortgageSecurityIsSharedOwnership='Y' THEN 1 ELSE 0 END AS 'SO'
+		, CASE	WHEN dma.isLiftScheme='Y' AND dms.ONSRegionCode='SC' THEN 1 ELSE 0 END AS 'LIFT' 
+		, CASE	WHEN dms.isForcesHelpToBuy='Y' THEN 1 ELSE 0 END AS 'FHTB'
+		, CASE	WHEN dpt.isRightToBuy='Y' OR dms.isHelpToBuy='Y' OR dms.MortgageSecurityIsSharedOwnership='Y' OR (dma.isLiftScheme='Y' AND dms.ONSRegionCode='SC') OR dms.isForcesHelpToBuy='Y' THEN 1 ELSE 0 END AS 'GSI'
+		, CASE	WHEN dms.isFirstTimeBuyer='Y' THEN 1 ELSE 0 END AS 'FTB'
+		, CASE	WHEN ex.SP_CONSUMER_INDEBT IS NULL OR ex.SP_CONSUMER_INDEBT<1 THEN -1 ELSE ex.SP_CONSUMER_INDEBT END AS 'CII'
+		, CASE	WHEN ex.SP_CONSUMER_INDEBT IS NOT NULL AND ex.SP_CONSUMER_INDEBT>=40 THEN 1 ELSE 0 END AS 'HighCII'
+		, CASE	WHEN ex.BAM_EDI IS NULL THEN -9999 ELSE ex.BAM_EDI END AS 'ModEDI'
+		, CASE	WHEN ex.BAM_EDI IS NOT NULL AND ex.BAM_EDI<=0 THEN 1 ELSE 0 END AS 'NegModEDI'
+		, ISNULL(ex.E5_S_05_1,-1) AS 'AAM_Score'
+		, CASE	WHEN ex.E1_A_10 IS NULL THEN -1 ELSE ex.E1_A_10*100 END AS 'DelVal'
+		, CASE	WHEN ex.E1_A_05 IS NULL THEN -1 ELSE ex.E1_A_05*100 END AS 'DefVal'
+		, CASE	WHEN ex.E1_A_10 IS NOT NULL AND ex.E1_A_10>0 THEN 1 ELSE 0 END AS 'DelValFlag'
+		, CASE	WHEN ex.E1_A_05 IS NOT NULL AND ex.E1_A_05>0 THEN 1 ELSE 0 END AS 'DefValFlag'
+		, CASE	WHEN ex.MAIN_ICH IS NOT NULL AND ex.MAIN_ICH='Y' THEN 1 ELSE 0 END AS 'ICH' 
+
+INTO	#s2
+FROM	P_DW.dbo.factMortgageAccount fma
+
+INNER JOIN	P_DW.dbo.dimAccount da
+ON	fma.FK_Account = da.PK_Account
+INNER JOIN	P_DW.dbo.dimSubPopulation dsp
+ON	fma.FK_SubPopulation = dsp.PK_SubPopulation
+INNER JOIN	P_DW.dbo.dimProduct dp
+ON	fma.FK_CurrentMortgageProduct = dp.PK_Product
+INNER JOIN	P_DW.dbo.dimArrangement dar
+ON	fma.FK_ArrangementType = dar.PK_ArrangementType
+INNER JOIN	P_DW.dbo.dimArrearsReason darr
+ON	fma.FK_ArrearsReason = darr.PK_ArrearsReason
+INNER JOIN	P_DW.dbo.dimMortgageSecurity dms
+ON	fma.FK_MortgageSecurity = dms.PK_MortgageSecurity
+INNER JOIN	P_DW.dbo.dimPurchaseType dpt
+ON	fma.FK_PurchaseType = dpt.PK_PurchaseType
+AND	LEFT(da.AccountPool,3) = dpt.PurchaseTypeFunder
+LEFT JOIN	P_DW.dbo.bridgeMortgageApplicationAccount bmaa
+ON	da.PK_Account = bmaa.FK_Account
+AND	bmaa.isProgressedApplication='Y'
+LEFT JOIN	P_DW.dbo.dimMortgageApplication dma
+ON	bmaa.FK_MortgageApplication = dma.PK_MortgageApplication
+INNER JOIN	P_ODS.SKIPCORE.MOR98 m98
+ON	da.BK_Account = m98.oid
+AND	da.AccountPool= m98. pool_id_o
+AND	da.AccountNumber = m98.accnbr_o
+INNER JOIN	P_ODS.SKIPCORE.MOR99 m99
+ON	m98.myMOR99 = m99.oid
+AND	m98.pool_id_o = m99.pool_id_o
+AND	m98.accnbr_o = m99.primacno_o
+INNER JOIN	(SELECT	dpa.AccountNumber AS 'PrimaryAccount'
+					, SUM(fma.AccountPaymentThisMonth) AS 'PmtThisMonth'
+			FROM	P_DW.dbo.factMortgageAccount fma
+			INNER JOIN	P_DW.dbo.dimAccount da
+			ON	fma.FK_Account = da.PK_Account
+			INNER JOIN	P_DW.dbo.dimAccount dpa
+			ON	fma.FK_PrimaryAccount = dpa.PK_Account
+			WHERE	dpa.AccountPool='SBS00001'
+			AND		dpa.CurrentAccountClassification NOT IN ('Pure Commercial')
+			AND		dpa.AccountNumber IN (SELECT AccountNumber FROM #s13)
+			GROUP BY dpa.AccountNumber
+			) pmt
+ON	da.AccountNumber = pmt.PrimaryAccount
+LEFT JOIN	P_ODS.EXPERIAN.DCMGen10 ex
+ON	da.AccountNumber = ex.PrimaryAccount
+AND	ex.Period=CONVERT(VARCHAR(6),DATEADD(MONTH,DATEDIFF(MONTH,0,GETDATE())-1,0),112)
+AND	ex.CustomerID=1
+
+WHERE	da.AccountPool='SBS00001'
+AND		da.AccountSubType='Primary'
+AND		da.CurrentAccountClassification NOT IN ('Pure Commercial')
+--AND		dp.ProductCode NOT IN ('MIN01','HOM10','HM120','HM121','HM122','HM123','HM124','HM125') /*SBS deed accounts + Holmesdale deed and fair value accounts*/
+AND		da.AccountNumber IN (SELECT AccountNumber FROM #s13)
+
+ORDER BY da.AccountNumber
+
+
+/*Step 3: Recent performance*/
+SELECT	mb.ObsYM AS 'Period'
+		, mb.PrimaryAccount AS 'AccountNumber'
+		, CASE WHEN mb.CMIA_B0>=1 THEN 1 ELSE 0 END AS 'OPMIA'
+		, CASE WHEN mb.CMIA_B0>=3 THEN 1 ELSE 0 END AS 'TPMIA'
+		, CASE WHEN mb.ArrangementTypeDescription IN ('TEMPORARY INTEREST ONLY/PART AND PART','CONCESSION PAYMENT','TERM EXTENSION - FORBEARANCE','DWP - A/C ON TEMPORARY FORBEARANCE') THEN 1 ELSE 0 END AS 'Forb'
+INTO	#per1		
+FROM	P_Modelling.KNIGHT.vwModelBase mb
+WHERE	Mb.ObsYM BETWEEN CONVERT(VARCHAR(6),DATEADD(MONTH,DATEDIFF(MONTH,0,GETDATE())-13,0),112) AND CONVERT(VARCHAR(6),DATEADD(MONTH,DATEDIFF(MONTH,0,GETDATE())-2,0),112)
+AND		mb.PrimaryAccount IN (SELECT AccountNumber FROM #s13)
+
+SELECT	a.AccountNumber AS 'AccountNumber'
+		, CASE	WHEN SUM(a.OPMIA)>=1 THEN 1 ELSE 0 END AS 'OPMIAL12M'
+		, CASE	WHEN SUM(a.TPMIA)>=1 THEN 1 ELSE 0 END AS 'TPMIAL12M'
+		, CASE	WHEN SUM(a.Forb)>=1 THEN 1 ELSE 0 END AS 'ForbL12M'
+		, SUM(a.OPMIA) AS 'OPMIAXL12M'
+		, SUM(a.TPMIA) AS 'TPMIAXL12M'
+		, SUM(a.Forb) AS 'ForbXL12M'
+INTO	#per2
+FROM	#per1 a
+
+GROUP BY a.AccountNumber
+
+
+/*Step 4: Manual payments made*/
+SELECT	dpa.AccountNumber AS 'PrimaryAccount'
+		, da.AccountNumber
+INTO	#mp1
+
+FROM	P_DW.dbo.factMortgageAccount fma
+INNER JOIN	P_DW.dbo.dimAccount da
+ON	fma.FK_Account = da.PK_Account
+INNER JOIN	P_DW.dbo.dimAccount dpa
+ON	fma.FK_PrimaryAccount = dpa.PK_Account
+
+WHERE	da.AccountPool='SBS00001'
+--AND		da.AccountSubType='Primary'
+AND		da.CurrentAccountClassification NOT IN ('Pure Commercial')
+AND		dpa.AccountNumber IN (SELECT AccountNumber FROM #s13)
+
+SELECT	mp1.PrimaryAccount
+		, mp1.AccountNumber
+		, m97.trcode_o 'TrCode'
+		, m97.tran_amt_o AS 'TrAmt'
+INTO	#mp2
+
+FROM	P_ODS.SKIPCORE.MOR97 m97
+INNER JOIN	#mp1 mp1
+ON	m97.accnbr_o = mp1.AccountNumber
+
+WHERE	m97.pool_id_o='SBS00001'
+AND		m97.trcode_o IN ('302','303','984','5302','5303','5984') /*Bank Payment, Mortgage Payment, Mortgage Payment Card and reversals*/
+AND		m97.dc_trans_o_dt>=CONVERT(DATE,DATEADD(MONTH,DATEDIFF(MONTH,0,GETDATE()),0)) /*First day of current month*/
+ORDER BY m97.oid DESC
+
+SELECT	mp2.PrimaryAccount
+		, SUM(mp2.TrAmt) AS 'ManPmt'
+INTO	#mp3
+FROM	#mp2 mp2
+GROUP BY mp2.PrimaryAccount
+ORDER BY mp2.PrimaryAccount
+
+/*Today's arrears position grouped at primary level*/
+SELECT	m98.primacno_o AS 'PrimaryAccount'
+		, CONVERT(DATE,GETDATE()) AS 'CalendarDate'
+		, SUM(m98.curbal_o) AS 'BalanceToday'
+		, SUM(m98.arr_amt_o) AS 'ArrBalToday' 
+		, SUM(m98.cms_o) AS 'CMSToday'
+		, SUM(m98.arr_amt_o)/Nullif(SUM(m98.cms_o),0) AS 'MIAToday'
+		, SUM(m98.paidmth_o) AS 'PaidToday'
+
+INTO	#mia
+FROM	P_OIDS.SKIPCORE.MOR98 m98
+WHERE	m98.pool_id_o='SBS00001'
+AND		m98.dc_redem_o_dt IS NULL
+AND		m98.curbal_o>0
+AND		m98.primacno_o IN (SELECT AccountNumber FROM #s13)
+GROUP BY m98.primacno_o
+
+
+/*Step 5: Data merge*/
+SELECT	a.*
+		, CASE	WHEN a.IntRate_1MA-a.IntRate_2MA>=1 THEN 1 ELSE 0 END AS 'RateShock' 
+		, CASE	WHEN a.ProdCode_2MA<>a.ProdCode_1MA THEN 1 ELSE 0 END AS 'ProdChange' 
+		, b.MIA_Current, b.CurrentAccountStatus, b.RedFlag, b.ProdCode_Current, b.ProdDesc_Current, b.CMS_Current, b.Arrang_Current, b.ArrReason_Current, b.PmtThisMonth, b.CompYear, b.CompYearBand, b.ONSRegion, b.Bal, b.Bal_Band, b.LTV, b.LTV_Band
+		, b.RTB, b.HTB, b.SO, b.LIFT, b.FHTB, b.GSI, b.FTB
+		, b.CII, b.HighCII, b.ModEDI, b.NegModEDI, b.AAM_Score, b.DelVal, b.DelValFlag, b.DefVal, b.DefValFlag, b.ICH
+		, c.OPMIAL12M, c.TPMIAL12M, c.ForbL12M, c.OPMIAXL12M, c.TPMIAXL12M, c.ForbXL12M 
+		, b.PmtDueDay, b.PmtMethod
+		, ISNULL(d.ManPmt,0) AS 'ManPmt'
+		, ISNULL(e.MIAToday,0) AS 'MIAToday'
+		, ISNULL(e.PaidToday,0) AS 'PaidToday'
+		--, CASE	WHEN b.MIA_Current<1 THEN 1 ELSE 0 END AS 'Cured'
+		, CASE	WHEN e.PrimaryAccount IS NULL OR (ISNULL(d.ManPmt,0)>=a.CMS_1MA*0.95 AND ISNULL(e.MIAToday,0)<2) THEN 1 ELSE 0 END AS 'Cured'
+INTO	#mer
+FROM	#s13 a
+INNER JOIN	#s2 b
+ON	a.AccountNumber = b.AccountNumber
+INNER JOIN	#per2 c
+ON	a.AccountNumber = c.AccountNumber
+LEFT JOIN	#mp3 d
+ON	a.AccountNumber = d.PrimaryAccount
+LEFT JOIN	#mia e
+ON	a.AccountNumber = e.PrimaryAccount
+ORDER BY a.AccountNumber
+
+
+--SELECT * FROM #s11 ORDER BY AccountNumber
+--SELECT * FROM #s12 ORDER BY AccountNumber
+SELECT * FROM #s13 ORDER BY AccountNumber
+--SELECT * FROM #s2 ORDER BY AccountNumber
+--SELECT * FROM #per1 ORDER BY AccountNumber, Period
+--SELECT * FROM #per2 ORDER BY AccountNumber
+--SELECT * FROM #mp1 ORDER BY PrimaryAccount, AccountNumber
+--SELECT * FROM #mp2 ORDER BY PrimaryAccount, AccountNumber
+--SELECT * FROM #mp3 ORDER BY PrimaryAccount
+--SELECT * FROM #mia ORDER BY PrimaryAccount
+SELECT * FROM #mer ORDER BY AccountNumber
+
+DROP TABLE #s11
+DROP TABLE #s12
+DROP TABLE #s13
+DROP TABLE #s2
+DROP TABLE #per1
+DROP TABLE #per2
+DROP TABLE #mp1
+DROP TABLE #mp2
+DROP TABLE #mp3
+DROP TABLE #mia
+DROP TABLE #mer
