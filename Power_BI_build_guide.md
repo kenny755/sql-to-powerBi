@@ -24,34 +24,34 @@ Modeling > New table:
 ```
 dim_month = SUMMARIZE ( lta_facts, lta_facts[MonthStart] )
 ```
-Then add a column `MonthLabel = FORMAT ( dim_month[MonthStart], "mmm-yy" )`, sort it by `MonthStart`, and mark the table as a date table. Relate `dim_month[MonthStart]` (one) to `lta_facts[MonthStart]` (many). Sort `Band` by `SortOrder`.
+Then add a column `MonthLabel = FORMAT ( dim_month[MonthStart], "mmm-yy" )`, and sort it by `MonthStart` (Column tools > Sort by column). Do not mark it as a date table: Power BI rejects it because the table has one row per month, not per day, and the report does not need it. Relate `dim_month[MonthStart]` (one) to `lta_facts[MonthStart]` (many). Sort `Band` by `SortOrder`.
 
 ## Measures (Home > New measure)
 ```
-Cases          = SUM ( lta_facts[Cases] )
+Total Cases    = SUM ( lta_facts[Cases] )      -- NOT named Cases: that is already a column name
 Balance £m     = DIVIDE ( SUM ( lta_facts[Balance] ), 1000000 )
 
 -- LTA pages (1 and 7): add a visual-level filter Section = "LTA", Basis from the slicer
-LTA Cases      = CALCULATE ( [Cases], lta_facts[Section] = "LTA" )
-LTA Total      = CALCULATE ( [Cases], lta_facts[Section] = "LTA", lta_facts[Band] <> "Out" )
+LTA Cases      = CALCULATE ( [Total Cases], lta_facts[Section] = "LTA" )
+LTA Total      = CALCULATE ( [Total Cases], lta_facts[Section] = "LTA", lta_facts[Band] <> "Out" )
 LTA Balance £m = CALCULATE ( [Balance £m], lta_facts[Section] = "LTA" )
 LTA Bal Signed £m = IF ( SELECTEDVALUE ( lta_facts[Band] ) = "Out", -[LTA Balance £m], [LTA Balance £m] )   -- plots Out below zero
 
 -- Other definitions (pages 8-10) and net change (page 12)
-In     = CALCULATE ( [Cases], lta_facts[Section] = "Movements", lta_facts[Measure] = "In" )
-Held   = CALCULATE ( [Cases], lta_facts[Section] = "Movements", lta_facts[Measure] = "Held" )
-Out    = CALCULATE ( [Cases], lta_facts[Section] = "Movements", lta_facts[Measure] = "Out" )
-Aged Book = CALCULATE ( [Cases], lta_facts[Section] = "Book" )     -- not filtered by Definition/Months, so use REMOVEFILTERS if a slicer on them is present:
+In     = CALCULATE ( [Total Cases], lta_facts[Section] = "Movements", lta_facts[Measure] = "In" )
+Held   = CALCULATE ( [Total Cases], lta_facts[Section] = "Movements", lta_facts[Measure] = "Held" )
+Out    = CALCULATE ( [Total Cases], lta_facts[Section] = "Movements", lta_facts[Measure] = "Out" )
+Aged Book = CALCULATE ( [Total Cases], lta_facts[Section] = "Book" )     -- not filtered by Definition/Months, so use REMOVEFILTERS if a slicer on them is present:
 Rate   = DIVIDE ( [Held] + [In], CALCULATE ( [Aged Book], REMOVEFILTERS ( lta_facts[Definition], lta_facts[Months], lta_facts[Basis] ) ) )
 Net Change = [In] + [Out]
 Net Change 3m Avg = AVERAGEX ( DATESINPERIOD ( dim_month[MonthStart], MAX ( dim_month[MonthStart] ), -3, MONTH ), [Net Change] )
 
 -- RAG (page 11)
-RAG Cases = CALCULATE ( [Cases], lta_facts[Section] = "RAG" )
+RAG Cases = CALCULATE ( [Total Cases], lta_facts[Section] = "RAG" )
 RAG %     = DIVIDE ( [RAG Cases], CALCULATE ( [RAG Cases], ALLEXCEPT ( lta_facts, lta_facts[MonthStart], lta_facts[HeldGroup] ) ) )
 
 -- Forecast (page 5)
-Fc Cases      = CALCULATE ( [Cases], lta_facts[Section] = "Forecast" )
+Fc Cases      = CALCULATE ( [Total Cases], lta_facts[Section] = "Forecast" )
 Fc Balance £m = CALCULATE ( [Balance £m], lta_facts[Section] = "Forecast" )
 ```
 The `Forecast` rows are for the latest month only. Use `lta_facts[ForecastMonth]` on the axis and `Measure` as the legend. Held + In + Out = the month total shown on the bar.
